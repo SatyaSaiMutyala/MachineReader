@@ -2,6 +2,8 @@ import { useSyncExternalStore } from 'react';
 import { listMachines } from './api.js';
 import Icon from './components/Icon.jsx';
 import { ConnectionStatus } from './components/Status.jsx';
+import Calibrations from './pages/Calibrations.jsx';
+import Controls from './pages/Controls.jsx';
 import MachineLive from './pages/MachineLive.jsx';
 import Machines from './pages/Machines.jsx';
 import ResultDetail from './pages/ResultDetail.jsx';
@@ -22,6 +24,8 @@ export default function App() {
   let page;
   if (onMachines && id) page = <MachineLive key={id} id={id} />;
   else if (onMachines) page = <Machines machines={machines} error={error} refresh={refresh} />;
+  else if (section === 'controls') page = <Controls machines={machines} />;
+  else if (section === 'calibration') page = <Calibrations machines={machines} />;
   else if (id) page = <ResultDetail key={id} id={id} />;
   else page = <Results machines={machines} />;
 
@@ -34,7 +38,9 @@ export default function App() {
       <aside className="no-print">
         <a className="brand" href="#/results"><img src="/icon.svg" alt="" /> Machine Reader</a>
         <nav>
-          {link('#/results', 'results', 'Results', !onMachines)}
+          {link('#/results', 'results', 'Results', !['machines', 'controls', 'calibration'].includes(section))}
+          {link('#/controls', 'controls', 'Controls', section === 'controls')}
+          {link('#/calibration', 'calibration', 'Calibration', section === 'calibration')}
           {link('#/machines', 'machines', 'Machines', onMachines)}
         </nav>
         {machines?.length > 0 && (

@@ -17,13 +17,15 @@ It is a standalone system with its own database. It does not connect to the LIS.
 - Searches by patient ID, machine or date.
 - Opens each result on its own page, which can be printed.
 - Shows whether each machine is connected.
+- Keeps control samples apart from patients and marks each one **Pass** or **Fail** against the range you enter.
+- Saves every calibration, with the slope of each electrode and how much it changed.
 - Marks a result **Needs review** if the ID is missing, a value is unreadable, or the message was cut off. It never guesses a value.
 
 **Supported now:** Sensacore electrolyte analyzers (ST-200 family), reading Na, K, iCa, Cl, Li and pH, and the patient name, age and gender on models that send them.
 
 **Not included yet:** login, normal ranges, lab logo on printouts, and other machine types.
 
-**Test status:** tested with the sample data in the manufacturer's PDF and a simulated machine. It has not been tested with a real machine yet. Compare the first results with the machine's own screen or printout before relying on them.
+**Test status:** patient results have been read from a real machine. Controls and calibration have been tested only with a simulated machine and the calibration report in the manufacturer's PDF. Compare the first ones with the machine's own screen or printout before relying on them.
 
 ## How it works
 
@@ -123,6 +125,18 @@ This also serves the web page built in step 4. Open http://localhost:5000 in the
 
 The serial settings are built in: 9600 baud, 8 data bits, no parity, 1 stop bit, no flow control.
 
+## Controls and calibration
+
+A **control** is a sample with known values. Run it before patient samples to check that the machine is correct.
+
+1. Open **Controls > Set up control**. Enter an ID, the lot number, and the low and high limits from the sheet that came with the control.
+2. On the machine, enter that ID as the **PATIENT ID** and run the control.
+3. The result appears on the **Controls** page as **Pass**, **Fail** or **Needs review**, not in patient results.
+
+IDs `QC`, `QC1`, `QC2` and so on (up to three digits) are always treated as controls. If the machine only accepts numbers, choose a number that no patient will ever have. For a new lot, use **Edit range or lot**; earlier controls keep their old range.
+
+**Calibration** is done by the machine itself. Machine Reader cannot start it, but saves each report on the **Calibration** page. It does not decide if a calibration passed; check that on the machine.
+
 ## Daily use
 
 1. Run `npm start` in the `backend` folder **before** testing samples.
@@ -144,7 +158,8 @@ If only MySQL stops, results are kept in `backend/data` and saved when MySQL ret
 | Disconnected, "File not found" | The COM number is wrong or the cable is unplugged. Check Device Manager. |
 | Connected, but Live data is empty | Run a sample. If using RS-232, check that the cable is a null-modem cable. |
 | Live data shows strange characters | Check the cable, and that the machine type is correct. |
-| Text in Live data, but no result | Only patient samples are saved, not calibration. If it was a sample, keep a copy of the text so the reader can be corrected. |
+| Text in Live data, but no result | Electrode readings in mV are not results. If it was a sample, control or calibration, keep a copy of the text so the reader can be corrected. |
+| New results stay "waiting for the database" after an update | Run `npm run db:init` in `backend`, which adds the new tables. |
 | "No patient ID was sent" | Enter the ID on the machine before running the sample. |
 | `address already in use` | Machine Reader is already running, or change `PORT` in `backend/.env`. |
 

@@ -7,7 +7,9 @@ export default function ResultDetail({ id }) {
 
   return (
     <>
-      <a className="back no-print" href="#/results">← All results</a>
+      <a className="back no-print" href={result?.is_control ? '#/controls' : '#/results'}>
+        ← {result?.is_control ? 'All controls' : 'All results'}
+      </a>
       {error && <p className="alert" role="alert">{error}</p>}
       {!result && !error && <p className="empty">Loading result…</p>}
       {result && <ResultSheet result={result} />}

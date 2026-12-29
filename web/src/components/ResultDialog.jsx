@@ -13,7 +13,7 @@ export default function ResultDialog({ result, onClose }) {
     <dialog
       ref={dialog}
       className="result-dialog"
-      aria-label={`Result for ${result.sample_id || 'no ID'}`}
+      aria-label={`${result.is_control ? 'Control result' : 'Result'} for ${result.sample_id || 'no ID'}`}
       onClose={onClose}
       onClick={(event) => { if (event.target === dialog.current) close(); }}
     >

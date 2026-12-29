@@ -92,7 +92,7 @@ router.delete('/:id', async (req, res) => {
   const [result] = await pool.execute('DELETE FROM machines WHERE id = ?', [req.machineId])
     .catch((err) => {
       if (err.code !== 'ER_ROW_IS_REFERENCED_2') throw err;
-      throw Object.assign(new Error('This machine has results, so it cannot be deleted'), { status: 409 });
+      throw Object.assign(new Error('This machine has saved results or calibrations, so it cannot be deleted'), { status: 409 });
     });
   if (!result.affectedRows) return notFound(res);
   await remove(req.machineId);

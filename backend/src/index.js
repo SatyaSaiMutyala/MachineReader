@@ -7,6 +7,8 @@ import { pool } from './db.js';
 import { drivers } from './drivers/index.js';
 import { startAll, stopAll } from './manager.js';
 import { normalizePort } from './ports.js';
+import calibrations from './routes/calibrations.js';
+import controls from './routes/controls.js';
 import machines from './routes/machines.js';
 import results from './routes/results.js';
 import { startRetrying } from './store.js';
@@ -37,6 +39,8 @@ app.get('/api/options', async (req, res) => {
 
 app.use('/api/machines', machines);
 app.use('/api/results', results);
+app.use('/api/controls', controls);
+app.use('/api/calibrations', calibrations);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
 // After `npm run build` in web/, serve the React app from the same server.

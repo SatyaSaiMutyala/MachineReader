@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { isControlId } from './controls.js';
 import { pool } from './db.js';
 
 const RETRY_MS = 10000;
@@ -63,29 +64,49 @@ export function pendingFiles() {
   }
 }
 
-async function save({ machineId, receivedAt, sampleId, patient = {}, measuredAt, readings, notes, raw }) {
-  // A reprint has the same machine time and values. Without a time we cannot tell, so keep both.
-  const hash = measuredAt && createHash('sha1')
-    .update(JSON.stringify([machineId, sampleId, measuredAt, readings]))
-    .digest('hex');
+// A reprint has the same machine time and values. Without a time we cannot tell, so keep both.
+const contentHash = (measuredAt, ...parts) => measuredAt
+  && createHash('sha1').update(JSON.stringify(parts)).digest('hex');
 
+const save = (item) => inTransaction((connection) => (
+  item.type === 'calibration' ? saveCalibration(connection, item) : saveResult(connection, item)
+));
+
+async function saveCalibration(connection, { machineId, receivedAt, measuredAt, slopes, notes, raw }) {
+  await connection.execute(
+    `INSERT INTO calibrations (machine_id, measured_at, received_at, status, notes, slopes, raw, content_hash)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [machineId, measuredAt, receivedAt, notes.length ? 'review' : 'ok', notes.join('\n') || null,
+      JSON.stringify(slopes), raw, contentHash(measuredAt, machineId, measuredAt, slopes)],
+  );
+}
+
+async function saveResult(connection, { machineId, receivedAt, sampleId, patient = {}, measuredAt, readings, notes, raw }) {
+  // The lot and ranges are copied, so changing to a new lot never changes old outcomes.
+  const [[control]] = await connection.execute(
+    'SELECT lot, ranges FROM controls WHERE machine_id = ? AND sample_id = ?', [machineId, sampleId]);
+  const [{ insertId }] = await connection.execute(
+    `INSERT INTO results (machine_id, sample_id, patient_name, patient_age, patient_gender,
+       measured_at, received_at, status, notes, raw, content_hash, is_control, control_lot, control_ranges)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [machineId, sampleId, patient.name ?? null, patient.age ?? null, patient.gender ?? null,
+      measuredAt, receivedAt, notes.length ? 'review' : 'ok', notes.join('\n') || null, raw,
+      contentHash(measuredAt, machineId, sampleId, measuredAt, readings),
+      control || isControlId(sampleId) ? 1 : 0, control?.lot ?? null, control?.ranges ?? null],
+  );
+  for (const { param, value, unit, flag } of readings) {
+    await connection.execute(
+      'INSERT INTO readings (result_id, param, value, unit, flag) VALUES (?, ?, ?, ?, ?)',
+      [insertId, param, value, unit, flag],
+    );
+  }
+}
+
+async function inTransaction(work) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    const [{ insertId }] = await connection.execute(
-      `INSERT INTO results (machine_id, sample_id, patient_name, patient_age, patient_gender,
-         measured_at, received_at, status, notes, raw, content_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [machineId, sampleId, patient.name ?? null, patient.age ?? null, patient.gender ?? null,
-        measuredAt, receivedAt, notes.length ? 'review' : 'ok',
-        notes.join('\n') || null, raw, hash],
-    );
-    for (const { param, value, unit, flag } of readings) {
-      await connection.execute(
-        'INSERT INTO readings (result_id, param, value, unit, flag) VALUES (?, ?, ?, ?, ?)',
-        [insertId, param, value, unit, flag],
-      );
-    }
+    await work(connection);
     await connection.commit();
   } catch (err) {
     await connection.rollback().catch(() => {});

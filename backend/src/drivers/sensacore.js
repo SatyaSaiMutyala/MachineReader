@@ -12,6 +12,8 @@ const READING =
 const PH = /^(pH)\s*=\s*(-?\d{1,6}(?:\.\d{1,6})?)()(?:\s+(HIGH|LOW))?$/;
 const DETAIL = /^(?:PATIENT )?(NAME|AGE|GENDER)\s*:(.*)$/i;
 const TIMESTAMP = /^(?:Date\s*:\s*)?([A-Z][a-z]{2})-(\d{2})-(\d{2})\s+(\d{2}:\d{2}:\d{2})$/;
+const SLOPE = /^([A-Za-z][A-Za-z0-9+]{0,9})\s*=\s*(-?\d{1,6}(?:\.\d{1,6})?)\s*(mV\/dec\S{0,8})$/i;
+const ELECTRODE = /^[A-Za-z][A-Za-z0-9+]{0,9}\s*=\s*-?\d{1,6}(?:\.\d{1,6})?\s*mV$/i;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // MySQL refuses dates such as 45 March, which would stop the result being saved.
@@ -19,6 +21,17 @@ function isRealTime(year, month, day, time) {
   const [h, m, s] = time.split(':').map(Number);
   const daysInMonth = new Date(year, month, 0).getDate();
   return day >= 1 && day <= daysInMonth && h < 24 && m < 60 && s < 60;
+}
+
+// Returns null when the line is not a date.
+function readTime(line) {
+  const match = TIMESTAMP.exec(line);
+  const month = match ? MONTHS.indexOf(match[1]) + 1 : 0;
+  if (!month) return null;
+  const [, , day, year, clock] = match;
+  return isRealTime(2000 + Number(year), month, Number(day), clock)
+    ? { measuredAt: `20${year}-${String(month).padStart(2, '0')}-${day} ${clock}` }
+    : { measuredAt: null, note: `The date is not valid: ${line}` };
 }
 
 export const label = 'Sensacore';
@@ -38,14 +51,21 @@ export class Parser {
   #patient = {}; // name, age and gender, on models that send them
   #intro = []; // ID and patient lines, kept for the original text
   #block = null;
+  #calibration = null;
 
-  constructor({ onResult, onLine = () => {} }) {
+  constructor({ onResult, onCalibration = () => {}, onLine = () => {} }) {
     this.onResult = onResult;
+    this.onCalibration = onCalibration;
     this.onLine = onLine;
   }
 
   get busy() {
-    return this.#block !== null;
+    return this.#block !== null || this.#calibration !== null;
+  }
+
+  // The machine pauses between solutions, so a calibration may be quiet for minutes.
+  get calibrating() {
+    return this.#calibration !== null;
   }
 
   push(chunk) {
@@ -66,6 +86,7 @@ export class Parser {
   flush() {
     if (this.#line) this.#endLine();
     if (this.#block) this.#finish(null);
+    this.#finishCalibration(null);
     this.#escape = 0;
     this.#forgetSample();
   }
@@ -82,11 +103,22 @@ export class Parser {
     if (!line) return;
     this.onLine(line);
 
+    if (this.#calibration && this.#calibrationLine(line)) return;
+
     if (/^SENSACORE$/i.test(line) || /^(CALIBRATION|ANALYZE) REPORT$/i.test(line)
       || /^\uFFFD*STORED SAMPLE RESULTS$/i.test(line)) {
       if (this.#block) this.#finish(null);
       // An ID stays valid through ANALYZE REPORT, which precedes that sample's results.
       if (!/^ANALYZE/i.test(line)) this.#forgetSample();
+      if (/^CALIBRATION/i.test(line)) this.#startCalibration(line);
+      return;
+    }
+
+    // The report heading was missed, but the slopes that follow are still useful.
+    if (/^CALIBRATION SLOPE$/i.test(line)) {
+      if (this.#block) this.#finish(null);
+      this.#forgetSample();
+      this.#startCalibration(line);
       return;
     }
 
@@ -124,6 +156,44 @@ export class Parser {
     if (this.#block) this.#blockLine(line);
   }
 
+  #startCalibration(line) {
+    this.#calibration = { slopes: [], notes: [], lines: [line] };
+  }
+
+  // Returns false when the line belongs to something else, which ends the calibration.
+  #calibrationLine(line) {
+    const { slopes, notes, lines } = this.#calibration;
+    if (/^(SENSACORE|CALIBRATION REPORT|ANALYZE (REPORT|SAMPLE))$/i.test(line) || /STORED SAMPLE RESULTS$/i.test(line)
+      || /^PATIENT ID\s*:/i.test(line) || DETAIL.test(line) || /mmol\/L/i.test(line)) {
+      this.#finishCalibration(null);
+      return false;
+    }
+    lines.push(line);
+    if (/^[-_\s]+$/.test(line) || /^CALIBRATION SLOPE$/i.test(line) || ELECTRODE.test(line)) return true;
+
+    const time = readTime(line);
+    if (time) {
+      this.#finishCalibration(time.measuredAt, time.note);
+      return true;
+    }
+    const slope = SLOPE.exec(line);
+    if (!slope) notes.push(`Could not read line: ${line}`);
+    else if (slopes.some((s) => s.param === slope[1])) notes.push(`${slope[1]} slope was sent twice`);
+    else slopes.push({ param: slope[1], value: slope[2], unit: slope[3] });
+    if (lines.length >= MAX_BLOCK_LINES) this.#finishCalibration(null);
+    return true;
+  }
+
+  #finishCalibration(measuredAt, dateNote = 'The calibration was cut off before the date') {
+    if (!this.#calibration) return;
+    const { slopes, notes, lines } = this.#calibration;
+    this.#calibration = null;
+    if (lines.length === 1) return; // only a heading
+    if (!slopes.length) notes.push('No slope values were received');
+    if (!measuredAt) notes.push(dateNote);
+    this.onCalibration({ measuredAt, slopes, notes, raw: lines.join('\n') });
+  }
+
   #startBlock() {
     this.#block = { readings: [], notes: [], lines: [...this.#intro] };
   }
@@ -133,15 +203,9 @@ export class Parser {
     lines.push(line);
     if (/^[-_\s]+$/.test(line)) return;
 
-    const time = TIMESTAMP.exec(line);
-    const month = time ? MONTHS.indexOf(time[1]) + 1 : 0;
-    if (month) {
-      const [, , day, year, clock] = time;
-      if (isRealTime(2000 + Number(year), month, Number(day), clock)) {
-        this.#finish(`20${year}-${String(month).padStart(2, '0')}-${day} ${clock}`);
-      } else {
-        this.#finish(null, `The date is not valid: ${line}`);
-      }
+    const time = readTime(line);
+    if (time) {
+      this.#finish(time.measuredAt, time.note);
       return;
     }
 

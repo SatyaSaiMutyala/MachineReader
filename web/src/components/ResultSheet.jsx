@@ -1,48 +1,64 @@
 import Flag from './Flag.jsx';
-import { ResultStatus } from './Status.jsx';
+import { Outcome, ResultStatus } from './Status.jsx';
 import Time from './Time.jsx';
 
 // Full details of one result, used by the popup and the result page.
 export default function ResultSheet({ result, onClose }) {
+  const control = Boolean(result.is_control);
+  const notes = result.notes?.split('\n') ?? [];
+  if (control && result.missing.length) notes.push(`No value for ${result.missing.join(', ')}`);
+  const fact = (label, value, empty = 'Not sent') => (
+    <div><dt>{label}</dt><dd>{value || <span className="muted">{empty}</span>}</dd></div>
+  );
   return (
     <article className="sheet">
       <header className="sheet-head">
         <div>
-          <p className="muted">Patient ID</p>
+          <p className="muted">{control ? 'Control ID' : 'Patient ID'}</p>
           <h1>{result.sample_id || 'No ID'}</h1>
         </div>
-        <ResultStatus status={result.status} />
+        {control ? <Outcome value={result.outcome} /> : <ResultStatus status={result.status} />}
         <button type="button" className="secondary no-print" onClick={() => window.print()}>Print</button>
         {onClose && <button type="button" className="secondary close no-print" aria-label="Close" onClick={onClose}>✕</button>}
       </header>
 
-      {result.notes && (
+      {notes.length > 0 && (
         <div className="alert">
           <strong>Check this result on the machine before using it.</strong>
-          <ul>{result.notes.split('\n').map((note, i) => <li key={i}>{note}</li>)}</ul>
+          <ul>{notes.map((note, i) => <li key={i}>{note}</li>)}</ul>
         </div>
       )}
 
       <table className="detail">
         <thead>
-          <tr><th>Test</th><th>Result</th><th>Unit</th><th>Machine flag</th></tr>
+          <tr><th>Test</th><th>Result</th><th>Unit</th><th>{control ? 'Allowed range' : 'Machine flag'}</th></tr>
         </thead>
         <tbody>
-          {result.readings.map((r) => (
-            <tr key={r.param} className={r.flag ? r.flag.toLowerCase() : undefined}>
-              <th scope="row">{r.param}</th>
-              <td className="value">{r.value}</td>
-              <td>{r.unit}</td>
-              <td>{r.flag ? <Flag value={r.flag} /> : <span className="muted">None</span>}</td>
-            </tr>
-          ))}
+          {result.readings.map((r) => {
+            const flag = control ? r.range_flag : r.flag;
+            return (
+              <tr key={r.param} className={flag ? flag.toLowerCase() : undefined}>
+                <th scope="row">{r.param}</th>
+                <td className="value">{r.value}</td>
+                <td>{r.unit}</td>
+                <td>
+                  {control && (r.range ? `${r.range[0]} to ${r.range[1]} ` : <span className="muted">Not set</span>)}
+                  {flag ? <Flag value={flag} /> : !control && <span className="muted">None</span>}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
 
       <dl className="facts">
-        <div><dt>Name</dt><dd>{result.patient_name || <span className="muted">Not sent</span>}</dd></div>
-        <div><dt>Age</dt><dd>{result.patient_age || <span className="muted">Not sent</span>}</dd></div>
-        <div><dt>Gender</dt><dd>{result.patient_gender || <span className="muted">Not sent</span>}</dd></div>
+        {control ? fact('Lot', result.control_lot, 'Not set') : (
+          <>
+            {fact('Name', result.patient_name)}
+            {fact('Age', result.patient_age)}
+            {fact('Gender', result.patient_gender)}
+          </>
+        )}
         <div><dt>Machine</dt><dd>{[result.machine, result.machine_model].filter(Boolean).join(', ')}</dd></div>
         <div><dt>Location</dt><dd>{result.machine_location || <span className="muted">Not set</span>}</dd></div>
         <div><dt>Time on machine</dt><dd><Time value={result.measured_at} /></dd></div>

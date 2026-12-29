@@ -95,6 +95,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 .status.disconnected::before { background: #ee6a60; }
 .badge { display: inline-block; padding: 1px 9px; border-radius: 99px; font-size: 0.75rem; font-weight: 500; white-space: nowrap; }
 .badge.ok { background: #e1f5ea; color: #14633a; }
+.badge.fail { background: var(--high-soft); color: var(--high); }
 .badge.review { background: var(--amber-soft); color: var(--amber); }
 
 /* Tables */
@@ -155,6 +156,27 @@ pre { margin: 10px 0 0; font: 0.8125rem/1.55 ui-monospace, Consolas, monospace; 
 .machine-status p { font-weight: 400; font-size: 0.8125rem; }
 .machine-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
 .live { color-scheme: dark; height: 60vh; min-height: 240px; margin: 0; padding: 16px; overflow: auto; border-radius: var(--radius); background: var(--ink); color: var(--accent-soft); }
+
+/* Controls and calibration */
+.trends { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
+.trend { padding: 12px 14px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.trend-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.trend-head p { font-size: 0.8125rem; text-align: right; }
+.trend svg { display: block; width: 100%; height: auto; margin-top: 6px; touch-action: pan-y; }
+.trend text { fill: var(--muted); font-size: 11px; }
+.trend .band { fill: var(--accent-soft); }
+.trend .limit { stroke: var(--control); stroke-width: 1; }
+.trend .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.trend .point { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.trend .point.outside { fill: var(--high); }
+.trend .guide { stroke: var(--muted); stroke-width: 1; }
+.setup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 14px; }
+.setup p { flex: 1 1 260px; overflow-wrap: anywhere; }
+.results td .link { min-height: 0; padding: 0; }
+.change { display: inline-block; min-width: 42px; margin-left: 6px; font-size: 0.75rem; color: var(--muted); }
+.ranges th, .ranges td { padding: 3px 6px 3px 0; font-size: 0.8125rem; }
+.ranges input { width: 100%; }
+.dialog-scroll { max-height: calc(100vh - 48px); overflow-y: auto; }
 
 /* Dialog */
 dialog { width: min(480px, calc(100vw - 32px)); padding: 22px; border: 0; border-radius: 12px; color: var(--ink); box-shadow: 0 20px 50px #0c262366; }

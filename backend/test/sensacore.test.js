@@ -47,7 +47,7 @@ test('reads the capture however it is split', () => {
   assert.deepEqual(parse(...[...CAPTURE].map((b) => [b])).results, [EXPECTED]);
 });
 
-test('manual format: ignores calibration and mV, reads five parameters, flags missing ID', () => {
+test('manual format: keeps calibration out of results, reads five parameters, flags missing ID', () => {
   const { results } = parse(`CALIBRATION REPORT\r\nNa = 37.658 mV\r\nCALIBRATION SLOPE\r\nNa =52.108 mv/decade
 Oct-31-13 12:18:29\r\n_ _ _\r\nANALYZE REPORT\r\nNa = 59.437 mV\r\nK = 72.141 mV\r\nANALYZE SAMPLE\r\n
 Na =159.951 mmol/L HIGH\r\nK =4.389 mmol/L HIGH\r\niCa=1.164 mmol/L HIGH\r\nCl =109.206 mmol/L HIGH
@@ -173,4 +173,71 @@ test('connection: waits for the port, reads, flushes when idle, reconnects', asy
   assert.equal(connection.status, 'connected');
   await connection.stop();
   assert.equal(port.isOpen, false);
+});
+
+const CALIBRATION = `CALIBRATION REPORT
+Na = 37.658 mV\nK = 51.875 mV\niCa= 89.785 mV\nCl = 75.670 mV\npH = 39.877 mV
+Na =56.412 mV\nK = 69.519 mV\niCa= 78.291 mV\nCl = 58.429 mV\npH = 9.024 mV
+CALIBRATION SLOPE
+Na =52.108 mv/decade\nK =52.823 mv/decade\niCa=36.343 mv/decade\nCl =48.709 mv/decade\npH =53.103 mv/decade
+Oct-31-13 12:18:29\n___________\n`;
+
+function parseBoth(text) {
+  const results = [];
+  const calibrations = [];
+  const parser = new sensacore.Parser({
+    onResult: (result) => results.push(result), onCalibration: (calibration) => calibrations.push(calibration),
+  });
+  parser.push(bytes(text));
+  return { results, calibrations, parser };
+}
+
+test('calibration: reads the slopes in the manual', () => {
+  for (const text of [CALIBRATION, CALIBRATION.slice(CALIBRATION.indexOf('CALIBRATION SLOPE'))]) {
+    const { results, calibrations: [calibration, ...rest], parser } = parseBoth(text);
+    assert.deepEqual([results.length, rest.length, parser.busy], [0, 0, false]);
+    assert.equal(calibration.measuredAt, '2013-10-31 12:18:29');
+    assert.deepEqual(calibration.notes, []);
+    assert.deepEqual(calibration.slopes.map((s) => [s.param, s.value, s.unit]), [['Na', '52.108', 'mv/decade'],
+      ['K', '52.823', 'mv/decade'], ['iCa', '36.343', 'mv/decade'], ['Cl', '48.709', 'mv/decade'], ['pH', '53.103', 'mv/decade']]);
+  }
+});
+
+test('calibration: damage and cut-offs are flagged, and never swallow a patient', () => {
+  assert.deepEqual(parseBoth(CALIBRATION.replace('52.108', '5\xf0.108')).calibrations[0].notes.length, 1);
+  const cut = CALIBRATION.split('Oct-')[0];
+  for (const next of [sample(`K = 4 mmol/L\n${DATE}`), stored('A1', 'TEST A')]) {
+    const { results, calibrations } = parseBoth(cut + next);
+    assert.deepEqual(calibrations.map((c) => c.notes), [['The calibration was cut off before the date']]);
+    assert.deepEqual(results.map((r) => [r.sampleId, r.notes]), [['A1', []]]);
+  }
+  // A value with nothing before it still ends the calibration.
+  assert.equal(parseBoth(`${cut}K = 4 mmol/L\n${DATE}`).results[0].readings[0].value, '4');
+});
+
+test('connection: a pause during calibration does not cut it off', async (t) => {
+  const { binding } = SerialPortMock;
+  binding.createPort('COM8');
+  t.after(() => binding.reset());
+  let port;
+  class Port extends SerialPortMock {
+    constructor(...args) {
+      super(...args);
+      port = this;
+    }
+  }
+  const calibrations = [];
+  const connection = new Connection({
+    path: 'COM8', driver: sensacore, Port, idleMs: 20, calibrationIdleMs: 1000,
+    onResult: () => {}, onCalibration: (calibration) => calibrations.push(calibration),
+  });
+  await sleep(50);
+  const middle = CALIBRATION.indexOf('Na =56');
+  port.port.emitData(Buffer.from(CALIBRATION.slice(0, middle)));
+  await sleep(100);
+  assert.equal(calibrations.length, 0);
+  port.port.emitData(Buffer.from(CALIBRATION.slice(middle)));
+  await sleep(50);
+  assert.deepEqual(calibrations.map((c) => c.notes), [[]]);
+  await connection.stop();
 });

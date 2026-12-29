@@ -16,6 +16,7 @@ export async function apply({ id, driver, com_port: path }) {
       path,
       driver: drivers[driver],
       onResult: (result) => receive(id, result),
+      onCalibration: (calibration) => receive(id, { type: 'calibration', ...calibration }),
     }));
   }
 }

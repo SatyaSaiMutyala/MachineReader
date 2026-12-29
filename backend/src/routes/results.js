@@ -1,10 +1,11 @@
 import { Router } from 'express';
+import { judge } from '../controls.js';
 import { pool } from '../db.js';
 import { pendingFiles } from '../store.js';
 
 const router = Router();
 const COLUMNS = `r.id, r.machine_id, r.sample_id, r.patient_name, r.patient_age, r.patient_gender, r.measured_at, r.received_at,
-  r.status, r.notes, r.raw,
+  r.status, r.notes, r.raw, r.is_control, r.control_lot, r.control_ranges,
   m.name AS machine, m.model AS machine_model, m.location AS machine_location`;
 const FROM = 'FROM results r JOIN machines m ON m.id = r.machine_id';
 const MAX_LIMIT = 500;
@@ -15,14 +16,25 @@ async function addReadings(results) {
     'SELECT result_id, param, value, unit, flag FROM readings WHERE result_id IN (?) ORDER BY id',
     [results.map((r) => r.id)],
   );
-  return results.map((r) => ({ ...r, readings: readings.filter((x) => x.result_id === r.id) }));
+  return results.map(({ control_ranges: ranges, ...r }) => {
+    const own = readings.filter((x) => x.result_id === r.id);
+    return r.is_control
+      ? { ...r, ...judge(own, ranges && JSON.parse(ranges), r.notes) }
+      : { ...r, readings: own };
+  });
 }
 
-// Newest first. Filters: sample (patient ID or name starts with), date (day received), machine, status=review.
-router.get('/', async (req, res) => {
+// Newest first. Filters: sample (patient ID or name starts with), control (exact ID), date (day received),
+// machine, status=review. Patients and controls are never listed together.
+export const list = (isControl) => async (req, res) => {
   const text = (key) => (typeof req.query[key] === 'string' ? req.query[key].trim() : '');
-  const where = ['1 = 1'];
-  const values = [];
+  const where = ['r.is_control = ?'];
+  const values = [isControl ? 1 : 0];
+
+  if (text('control')) {
+    where.push('r.sample_id = ?');
+    values.push(text('control'));
+  }
 
   if (text('sample')) {
     where.push('(r.sample_id LIKE ? OR r.patient_name LIKE ?)');
@@ -53,7 +65,9 @@ router.get('/', async (req, res) => {
     [...values, limit],
   );
   res.json({ ...counts, pending: pendingFiles().length, results: await addReadings(results) });
-});
+};
+
+router.get('/', list(false));
 
 router.get('/:id', async (req, res) => {
   if (!/^\d{1,9}$/.test(req.params.id)) return res.status(400).json({ error: 'Invalid id' });

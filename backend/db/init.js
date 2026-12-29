@@ -2,6 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import mysql from 'mysql2/promise';
 import { db } from '../src/config.js';
+import { CONTROL_ID } from '../src/controls.js';
 
 const { database, ...server } = db;
 let connection;
@@ -18,9 +19,17 @@ try {
     ['results', 'patient_name', 'VARCHAR(100) NULL AFTER sample_id'],
     ['results', 'patient_age', 'VARCHAR(20) NULL AFTER patient_name'],
     ['results', 'patient_gender', 'VARCHAR(20) NULL AFTER patient_age'],
+    ['results', 'control_lot', 'VARCHAR(50) NULL'],
+    ['results', 'control_ranges', 'TEXT NULL'],
+    ['results', 'is_control', 'TINYINT(1) NOT NULL DEFAULT 0 AFTER content_hash'],
   ]) {
     const [found] = await connection.query('SHOW COLUMNS FROM ?? LIKE ?', [table, column]);
-    if (!found.length) await connection.query(`ALTER TABLE ${table} ADD ${column} ${definition}`);
+    if (found.length) continue;
+    await connection.query(`ALTER TABLE ${table} ADD ${column} ${definition}`);
+    // Controls run before this column existed were saved as patient results.
+    if (column === 'is_control') {
+      await connection.query('UPDATE results SET is_control = 1 WHERE sample_id REGEXP ?', [CONTROL_ID.source]);
+    }
   }
   // The first version allowed 20 characters, too short for Mac port names.
   await connection.query('ALTER TABLE machines MODIFY com_port VARCHAR(100) NULL');

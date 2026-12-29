@@ -13,6 +13,18 @@ export function ConnectionStatus({ connection }) {
   );
 }
 
+const OUTCOMES = {
+  pass: ['ok', '✓ Pass'],
+  fail: ['fail', '✕ Fail'],
+  review: ['review', 'Needs review'],
+  'no range': ['review', 'No range set'],
+};
+
+export function Outcome({ value }) {
+  const [style, label] = OUTCOMES[value];
+  return <span className={`badge ${style}`}>{label}</span>;
+}
+
 export function ResultStatus({ status }) {
   return status === 'ok'
     ? <span className="badge ok">Complete</span>

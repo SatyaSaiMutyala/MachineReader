@@ -2,6 +2,7 @@ import { SerialPort } from 'serialport';
 
 const RETRY_MS = 5000;
 const IDLE_MS = 30000;
+const CALIBRATION_IDLE_MS = 10 * 60000;
 const MAX_LINES = 100;
 
 // Keeps one machine's serial port open, reconnecting after errors or unplugging.
@@ -14,14 +15,19 @@ export class Connection {
   #timer = null;
   #idle = null;
 
-  constructor({ path, driver, onResult, Port = SerialPort, retryMs = RETRY_MS, idleMs = IDLE_MS }) {
+  constructor({
+    path, driver, onResult, onCalibration, Port = SerialPort,
+    retryMs = RETRY_MS, idleMs = IDLE_MS, calibrationIdleMs = CALIBRATION_IDLE_MS,
+  }) {
     this.path = path;
     this.driver = driver;
     this.Port = Port;
     this.retryMs = retryMs;
     this.idleMs = idleMs;
+    this.calibrationIdleMs = calibrationIdleMs;
     this.parser = new driver.Parser({
       onResult,
+      onCalibration,
       onLine: (text) => {
         this.lines.push({ at: new Date().toISOString(), text });
         if (this.lines.length > MAX_LINES) this.lines.shift();
@@ -36,7 +42,10 @@ export class Connection {
     port.on('data', (chunk) => {
       this.parser.push(chunk);
       clearTimeout(this.#idle);
-      if (this.parser.busy) this.#idle = setTimeout(() => this.parser.flush(), this.idleMs);
+      if (this.parser.busy) {
+        const wait = this.parser.calibrating ? this.calibrationIdleMs : this.idleMs;
+        this.#idle = setTimeout(() => this.parser.flush(), wait);
+      }
     });
     port.on('error', (err) => {
       this.error = err.message;
