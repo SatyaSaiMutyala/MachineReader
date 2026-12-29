@@ -1,0 +1,34 @@
+CREATE TABLE IF NOT EXISTS machines (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  model VARCHAR(100) NULL,
+  location VARCHAR(100) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS results (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  machine_id INT UNSIGNED NOT NULL,
+  sample_id VARCHAR(50) NULL COMMENT 'PATIENT ID entered on the machine',
+  measured_at DATETIME NULL COMMENT 'Machine clock',
+  received_at DATETIME NOT NULL COMMENT 'Computer clock',
+  status ENUM('ok', 'review') NOT NULL,
+  notes TEXT NULL,
+  raw TEXT NOT NULL,
+  content_hash CHAR(40) NULL,
+  UNIQUE KEY content_hash (content_hash),
+  KEY sample_id (sample_id),
+  CONSTRAINT results_machine FOREIGN KEY (machine_id) REFERENCES machines (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS readings (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  result_id INT UNSIGNED NOT NULL,
+  param VARCHAR(20) NOT NULL,
+  value VARCHAR(20) NOT NULL COMMENT 'Exactly as sent',
+  unit VARCHAR(20) NOT NULL,
+  flag VARCHAR(10) NULL,
+  UNIQUE KEY result_param (result_id, param),
+  CONSTRAINT readings_result FOREIGN KEY (result_id) REFERENCES results (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
