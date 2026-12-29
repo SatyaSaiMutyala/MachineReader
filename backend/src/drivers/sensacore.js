@@ -1,0 +1,183 @@
+// Sensacore electrolyte analyzers (ST-200 family). The machine only transmits:
+// it streams its printer output as text, with no checksum and no resend.
+const ESC = 0x1b;
+const LF = 0x0a;
+const CR = 0x0d;
+const MAX_LINE = 200;
+const MAX_BLOCK_LINES = 60;
+
+const READING =
+  /^([A-Za-z][A-Za-z0-9+]{0,9})\s*=\s*(-?\d{1,6}(?:\.\d{1,6})?)\s+(?!(?:HIGH|LOW)$)(\S{1,15})(?:\s+(HIGH|LOW))?$/;
+// pH has no unit, so some models send only the number.
+const PH = /^(pH)\s*=\s*(-?\d{1,6}(?:\.\d{1,6})?)()(?:\s+(HIGH|LOW))?$/;
+const DETAIL = /^(?:PATIENT )?(NAME|AGE|GENDER)\s*:(.*)$/i;
+const TIMESTAMP = /^(?:Date\s*:\s*)?([A-Z][a-z]{2})-(\d{2})-(\d{2})\s+(\d{2}:\d{2}:\d{2})$/;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// MySQL refuses dates such as 45 March, which would stop the result being saved.
+function isRealTime(year, month, day, time) {
+  const [h, m, s] = time.split(':').map(Number);
+  const daysInMonth = new Date(year, month, 0).getDate();
+  return day >= 1 && day <= daysInMonth && h < 24 && m < 60 && s < 60;
+}
+
+export const label = 'Sensacore';
+
+export const serial = {
+  baudRate: 9600,
+  dataBits: 8,
+  stopBits: 1,
+  parity: 'none',
+  rtscts: false,
+};
+
+export class Parser {
+  #escape = 0; // 1 after ESC, 2 after "ESC !" (print mode, one argument byte follows)
+  #line = '';
+  #sampleId = null;
+  #patient = {}; // name, age and gender, on models that send them
+  #intro = []; // ID and patient lines, kept for the original text
+  #block = null;
+
+  constructor({ onResult, onLine = () => {} }) {
+    this.onResult = onResult;
+    this.onLine = onLine;
+  }
+
+  get busy() {
+    return this.#block !== null;
+  }
+
+  push(chunk) {
+    for (const byte of chunk) {
+      if (this.#escape === 1) this.#escape = byte === 0x21 ? 2 : 0;
+      else if (this.#escape === 2) this.#escape = 0;
+      else if (byte === ESC) this.#escape = 1;
+      else if (byte === LF) this.#endLine();
+      else if (byte !== CR) {
+        // Keep noise visible so a damaged number fails to parse instead of changing value.
+        this.#line += byte >= 0x20 && byte < 0x7f ? String.fromCharCode(byte) : '\uFFFD';
+        if (this.#line.length >= MAX_LINE) this.#endLine();
+      }
+    }
+  }
+
+  // Called when the machine goes quiet or disconnects part-way through.
+  flush() {
+    if (this.#line) this.#endLine();
+    if (this.#block) this.#finish(null);
+    this.#escape = 0;
+    this.#forgetSample();
+  }
+
+  #forgetSample() {
+    this.#sampleId = null;
+    this.#patient = {};
+    this.#intro = [];
+  }
+
+  #endLine() {
+    const line = this.#line.trim();
+    this.#line = '';
+    if (!line) return;
+    this.onLine(line);
+
+    if (/^SENSACORE$/i.test(line) || /^(CALIBRATION|ANALYZE) REPORT$/i.test(line)
+      || /^\uFFFD*STORED SAMPLE RESULTS$/i.test(line)) {
+      if (this.#block) this.#finish(null);
+      // An ID stays valid through ANALYZE REPORT, which precedes that sample's results.
+      if (!/^ANALYZE/i.test(line)) this.#forgetSample();
+      return;
+    }
+
+    const id = /^PATIENT ID\s*:(.*)$/i.exec(line);
+    if (id) {
+      if (this.#block) this.#finish(null);
+      this.#forgetSample();
+      this.#sampleId = id[1].trim() || null;
+      this.#intro.push(line);
+      return;
+    }
+
+    const detail = DETAIL.exec(line);
+    if (detail) {
+      // Details come before the values, so after them they belong to the next patient.
+      if (this.#block?.readings.length) this.#finish(null);
+      this.#patient[detail[1].toLowerCase()] = detail[2].trim() || null;
+      (this.#block?.lines ?? this.#intro).push(line);
+      return;
+    }
+
+    if (/^ANALYZE SAMPLE$/i.test(line)) {
+      if (this.#block) this.#finish(null);
+      this.#startBlock();
+      this.#block.lines.push(line);
+      return;
+    }
+
+    // Stored results have no ANALYZE SAMPLE line, so the first value starts the result.
+    // Calibration and raw electrode values are in mV and are not results.
+    const isValue = /mmol\/L/i.test(line)
+      || (Object.keys(this.#patient).length > 0 && line.includes('=') && !/mV/i.test(line));
+    if (!this.#block && isValue) this.#startBlock();
+
+    if (this.#block) this.#blockLine(line);
+  }
+
+  #startBlock() {
+    this.#block = { readings: [], notes: [], lines: [...this.#intro] };
+  }
+
+  #blockLine(line) {
+    const { readings, notes, lines } = this.#block;
+    lines.push(line);
+    if (/^[-_\s]+$/.test(line)) return;
+
+    const time = TIMESTAMP.exec(line);
+    const month = time ? MONTHS.indexOf(time[1]) + 1 : 0;
+    if (month) {
+      const [, , day, year, clock] = time;
+      if (isRealTime(2000 + Number(year), month, Number(day), clock)) {
+        this.#finish(`20${year}-${String(month).padStart(2, '0')}-${day} ${clock}`);
+      } else {
+        this.#finish(null, `The date is not valid: ${line}`);
+      }
+      return;
+    }
+
+    const reading = READING.exec(line) ?? PH.exec(line);
+    if (!reading) {
+      notes.push(`Could not read line: ${line}`);
+    } else if (readings.some((r) => r.param === reading[1])) {
+      notes.push(`${reading[1]} was sent twice`);
+    } else {
+      const [, param, value, unit, flag = null] = reading;
+      readings.push({ param, value, unit, flag });
+    }
+    if (lines.length >= MAX_BLOCK_LINES) this.#finish(null);
+  }
+
+  #finish(measuredAt, dateNote = 'The result was cut off before the date') {
+    const { readings, notes, lines } = this.#block;
+    let sampleId = this.#sampleId;
+    if (!sampleId) {
+      notes.unshift('No patient ID was sent');
+    } else if (sampleId.length > 50 || sampleId.includes('\uFFFD')) {
+      notes.unshift(`Patient ID is not valid: ${sampleId}`);
+      sampleId = null;
+    }
+    const patient = {};
+    for (const [key, max] of [['name', 100], ['age', 20], ['gender', 20]]) {
+      const value = this.#patient[key] ?? null;
+      const valid = !value || (value.length <= max && !value.includes('\uFFFD'));
+      if (!valid) notes.push(`Patient ${key} is not valid: ${value}`);
+      patient[key] = valid ? value : null;
+    }
+    if (!readings.length) notes.push('No readings were received');
+    if (!measuredAt) notes.push(dateNote);
+
+    this.#block = null;
+    this.#forgetSample(); // never carry one patient's ID to the next result
+    this.onResult({ sampleId, patient, measuredAt, readings, notes, raw: lines.join('\n') });
+  }
+}

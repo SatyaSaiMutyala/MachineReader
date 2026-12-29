@@ -14,14 +14,14 @@ It is a standalone system with its own database. It does not connect to the LIS.
 
 - Reads results as soon as the machine sends them.
 - Shows them on a web page, with high and low values marked as the machine marked them.
-- Searches by sample ID, machine or date.
+- Searches by patient ID, machine or date.
 - Opens each result on its own page, which can be printed.
 - Shows whether each machine is connected.
 - Marks a result **Needs review** if the ID is missing, a value is unreadable, or the message was cut off. It never guesses a value.
 
-**Supported now:** Sensacore electrolyte analyzers (ST-200 family), reading Na, K, iCa, Cl and pH.
+**Supported now:** Sensacore electrolyte analyzers (ST-200 family), reading Na, K, iCa, Cl, Li and pH, and the patient name, age and gender on models that send them.
 
-**Not included yet:** login, patient names, normal ranges, lab logo on printouts, and other machine types.
+**Not included yet:** login, normal ranges, lab logo on printouts, and other machine types.
 
 **Test status:** tested with the sample data in the manufacturer's PDF and a simulated machine. It has not been tested with a real machine yet. Compare the first results with the machine's own screen or printout before relying on them.
 
@@ -54,20 +54,23 @@ git clone YOUR-REPOSITORY-URL MachineReader
 cd MachineReader
 ```
 
-Git does not include passwords (`server/.env`) or results. Results already saved stay in the old computer's MySQL.
+Git does not include passwords (`backend/.env`) or results. Results already saved stay in the old computer's MySQL.
 
 To get newer code later, stop Machine Reader, then run these and start it again:
 
 ```
 git pull
+cd backend
 npm install
 npm run db:init
+cd ../web
+npm install
 npm run build
 ```
 
 ### 3. Enter the database details
 
-In the `server` folder, copy `.env.example`, name the copy `.env`, and edit it:
+In the `backend` folder, copy `.env.example`, name the copy `.env`, and edit it:
 
 ```
 PORT=5000
@@ -82,11 +85,16 @@ If the password contains `#` or spaces, put it in double quotes.
 
 ### 4. Install and build
 
+The project has two separate parts: `backend` (Node.js) and `web` (React). Each has its own `npm install`.
+
 Open Command Prompt in the `MachineReader` folder and run these one at a time:
 
 ```
+cd backend
 npm install
 npm run db:init
+cd ../web
+npm install
 npm run build
 ```
 
@@ -94,19 +102,21 @@ npm run build
 
 ### 5. Start it
 
+In the `backend` folder, run:
+
 ```
 npm start
 ```
 
-Open http://localhost:5000 in the browser. Keep the Command Prompt window open; closing it stops Machine Reader.
+This also serves the web page built in step 4. Open http://localhost:5000 in the browser. Keep the Command Prompt window open; closing it stops Machine Reader.
 
 ## Connect the Sensacore machine
 
 1. Connect the cable: USB (printer type, up to 5 metres) or RS-232 null-modem.
-2. Open Windows **Device Manager > Ports (COM & LPT)** and note the port, for example `COM5`.
+2. Find the port name. On Windows, open **Device Manager > Ports (COM & LPT)**, for example `COM5`. On a Mac, run `ls /dev/cu.*` in Terminal before and after plugging in the cable; the new name is the port, for example `/dev/cu.usbserial-0001`.
 3. Close HyperTerminal and any other program using that port. Only one program can use it at a time.
 4. In Machine Reader, open **Machines > Add machine**.
-5. Enter a name, choose **Sensacore** as the machine type, enter the COM port, and save.
+5. Enter a name, choose **Sensacore** as the machine type, enter the port, and save.
 6. Wait for **Connected**. This only means the port opened.
 7. Click **Live data** and run a sample. Text appearing there proves the machine is sending.
 8. Open **Results** and compare the values with the machine.
@@ -115,20 +125,20 @@ The serial settings are built in: 9600 baud, 8 data bits, no parity, 1 stop bit,
 
 ## Daily use
 
-1. Run `npm start` in the project folder **before** testing samples.
+1. Run `npm start` in the `backend` folder **before** testing samples.
 2. On the machine, enter the sample ID as the **PATIENT ID** for every sample. It is the only thing that links a result to a patient.
 3. Watch results arrive on the **Results** page.
 4. Check everything under **Needs review** against the machine.
 
-**Important:** the machine sends each result only once. Results sent while Machine Reader is closed, or while the computer is asleep, are not captured. Turn off sleep in Windows power settings.
+**Important:** the machine sends each result by itself only once. Results sent while Machine Reader is closed, or while the computer is asleep, are not captured. On models that keep stored results, send them again from the machine's stored results menu. Turn off sleep in Windows power settings.
 
-If only MySQL stops, results are kept in `server/data` and saved when MySQL returns. Do not delete that folder.
+If only MySQL stops, results are kept in `backend/data` and saved when MySQL returns. Do not delete that folder.
 
 ## Problems and fixes
 
 | Problem | What to do |
 | --- | --- |
-| `Database setup failed` | Check that MySQL is running, and check the port and password in `server/.env`. |
+| `Database setup failed` | Check that MySQL is running, and check the port and password in `backend/.env`. |
 | No COM port in Device Manager | Check the cable and install the CP210x driver. |
 | Disconnected, "Access denied" | Another program is using the port. Close HyperTerminal. |
 | Disconnected, "File not found" | The COM number is wrong or the cable is unplugged. Check Device Manager. |
@@ -136,7 +146,7 @@ If only MySQL stops, results are kept in `server/data` and saved when MySQL retu
 | Live data shows strange characters | Check the cable, and that the machine type is correct. |
 | Text in Live data, but no result | Only patient samples are saved, not calibration. If it was a sample, keep a copy of the text so the reader can be corrected. |
 | "No patient ID was sent" | Enter the ID on the machine before running the sample. |
-| `address already in use` | Machine Reader is already running, or change `PORT` in `server/.env`. |
+| `address already in use` | Machine Reader is already running, or change `PORT` in `backend/.env`. |
 
 ## Safety
 
@@ -151,10 +161,11 @@ If only MySQL stops, results are kept in `server/data` and saved when MySQL retu
 
 Built with React (Vite), Node.js (Express) and MySQL.
 
-- `npm run dev`: development mode at http://localhost:5173. It expects the backend on port 5000.
-- `npm test`: tests for reading the machine's data and for the connection.
-- `client/src/pages`: web pages.
-- `server/src/drivers`: one file per machine type. Add a new machine here and list it in `index.js`.
-- `server/src/connection.js`: opens the COM port and reconnects.
-- `server/src/store.js`: saves results.
-- `server/db/schema.sql`: database tables.
+- Development uses two terminals: `npm run dev` in `backend` (port 5000), and `npm run dev` in `web`. Open http://localhost:5173.
+- `npm test` in `backend`: tests for reading the machine's data and for the connection.
+- `npm run demo:add` and `npm run demo:remove` in `backend`: add or delete sample results. Remove them before real use.
+- `web/src/pages`: web pages.
+- `backend/src/drivers`: one file per machine type. Add a new machine here and list it in `index.js`.
+- `backend/src/connection.js`: opens the COM port and reconnects.
+- `backend/src/store.js`: saves results.
+- `backend/db/schema.sql`: database tables.
