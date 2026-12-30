@@ -11,8 +11,10 @@ const READING =
 // pH has no unit, so some models send only the number.
 const PH = /^(pH)\s*=\s*(-?\d{1,6}(?:\.\d{1,6})?)()(?:\s+(HIGH|LOW))?$/;
 const DETAIL = /^(?:PATIENT )?(NAME|AGE|GENDER)\s*:(.*)$/i;
+const LEVEL = /^LEVEL\s*(\d)$/i;
 const TIMESTAMP = /^(?:Date\s*:\s*)?([A-Z][a-z]{2})-(\d{2})-(\d{2})\s+(\d{2}:\d{2}:\d{2})$/;
-const SLOPE = /^([A-Za-z][A-Za-z0-9+]{0,9})\s*=\s*(-?\d{1,6}(?:\.\d{1,6})?)\s*(mV\/dec\S{0,8})$/i;
+// Some models send slopes without a unit.
+const SLOPE = /^([A-Za-z][A-Za-z0-9+]{0,9})\s*=\s*(-?\d{1,6}(?:\.\d{1,6})?)\s*(mV\/dec\S{0,8})?$/i;
 const ELECTRODE = /^[A-Za-z][A-Za-z0-9+]{0,9}\s*=\s*-?\d{1,6}(?:\.\d{1,6})?\s*mV$/i;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -48,6 +50,7 @@ export class Parser {
   #escape = 0; // 1 after ESC, 2 after "ESC !" (print mode, one argument byte follows)
   #line = '';
   #sampleId = null;
+  #level = null; // control level chosen in the machine's QC menu: LEVEL 1 is saved as QC1
   #patient = {}; // name, age and gender, on models that send them
   #intro = []; // ID and patient lines, kept for the original text
   #block = null;
@@ -93,6 +96,7 @@ export class Parser {
 
   #forgetSample() {
     this.#sampleId = null;
+    this.#level = null;
     this.#patient = {};
     this.#intro = [];
   }
@@ -106,10 +110,10 @@ export class Parser {
     if (this.#calibration && this.#calibrationLine(line)) return;
 
     if (/^SENSACORE$/i.test(line) || /^(CALIBRATION|ANALYZE) REPORT$/i.test(line)
-      || /^\uFFFD*STORED SAMPLE RESULTS$/i.test(line)) {
+      || /^\uFFFD*STORED SAMPLE RESULTS$/i.test(line) || /^ANALYZE TYPE\s*:/i.test(line)) {
       if (this.#block) this.#finish(null);
       // An ID stays valid through ANALYZE REPORT, which precedes that sample's results.
-      if (!/^ANALYZE/i.test(line)) this.#forgetSample();
+      if (!/^ANALYZE REPORT/i.test(line)) this.#forgetSample();
       if (/^CALIBRATION/i.test(line)) this.#startCalibration(line);
       return;
     }
@@ -131,6 +135,15 @@ export class Parser {
       return;
     }
 
+    const level = LEVEL.exec(line);
+    if (level) {
+      if (this.#block) this.#finish(null);
+      this.#forgetSample();
+      this.#level = level[1];
+      this.#intro.push(line);
+      return;
+    }
+
     const detail = DETAIL.exec(line);
     if (detail) {
       // Details come before the values, so after them they belong to the next patient.
@@ -140,9 +153,13 @@ export class Parser {
       return;
     }
 
-    if (/^ANALYZE SAMPLE$/i.test(line)) {
+    const heading = /^ANALYZE (SAMPLE|QC)$/i.exec(line);
+    if (heading) {
       if (this.#block) this.#finish(null);
-      this.#startBlock();
+      const isControl = heading[1].toUpperCase() === 'QC';
+      // A level left over from a control must never hide a patient's result.
+      if (!isControl && this.#level) this.#forgetSample();
+      this.#startBlock(isControl);
       this.#block.lines.push(line);
       return;
     }
@@ -163,8 +180,8 @@ export class Parser {
   // Returns false when the line belongs to something else, which ends the calibration.
   #calibrationLine(line) {
     const { slopes, notes, lines } = this.#calibration;
-    if (/^(SENSACORE|CALIBRATION REPORT|ANALYZE (REPORT|SAMPLE))$/i.test(line) || /STORED SAMPLE RESULTS$/i.test(line)
-      || /^PATIENT ID\s*:/i.test(line) || DETAIL.test(line) || /mmol\/L/i.test(line)) {
+    if (/^(SENSACORE|CALIBRATION REPORT|ANALYZE (REPORT|SAMPLE|QC))$/i.test(line) || /STORED SAMPLE RESULTS$/i.test(line)
+      || /^(PATIENT ID|ANALYZE TYPE)\s*:/i.test(line) || LEVEL.test(line) || DETAIL.test(line) || /mmol\/L/i.test(line)) {
       this.#finishCalibration(null);
       return false;
     }
@@ -177,9 +194,11 @@ export class Parser {
       return true;
     }
     const slope = SLOPE.exec(line);
-    if (!slope) notes.push(`Could not read line: ${line}`);
+    // Without a unit, only the heading shows that a number is a slope.
+    const underHeading = lines.some((l) => /^CALIBRATION SLOPE$/i.test(l));
+    if (!slope || (!slope[3] && !underHeading)) notes.push(`Could not read line: ${line}`);
     else if (slopes.some((s) => s.param === slope[1])) notes.push(`${slope[1]} slope was sent twice`);
-    else slopes.push({ param: slope[1], value: slope[2], unit: slope[3] });
+    else slopes.push({ param: slope[1], value: slope[2], unit: slope[3] ?? '' });
     if (lines.length >= MAX_BLOCK_LINES) this.#finishCalibration(null);
     return true;
   }
@@ -189,13 +208,17 @@ export class Parser {
     const { slopes, notes, lines } = this.#calibration;
     this.#calibration = null;
     if (lines.length === 1) return; // only a heading
+    if (slopes.some((s) => s.unit) && slopes.some((s) => !s.unit)) notes.push('Some slopes were sent without a unit');
     if (!slopes.length) notes.push('No slope values were received');
     if (!measuredAt) notes.push(dateNote);
     this.onCalibration({ measuredAt, slopes, notes, raw: lines.join('\n') });
   }
 
-  #startBlock() {
+  #startBlock(isControl = this.#level !== null) {
     this.#block = { readings: [], notes: [], lines: [...this.#intro] };
+    if (!isControl) return;
+    this.#sampleId = `QC${this.#level ?? ''}`;
+    if (!this.#level) this.#block.notes.push('The control level was not sent');
   }
 
   #blockLine(line) {

@@ -192,6 +192,35 @@ function parseBoth(text) {
   return { results, calibrations, parser };
 }
 
+// Layout received from a real machine.
+const qc = (level) => `ANALYZE TYPE: QUALITY CONTROL\nDec-30-26   09:54:11\n_ _ _ _\nSENSACORE\n${level}----------------------
+ANALYZE QC\n----------------------\nNa =123.2 mmol/L\nK  =2.17   mmol/L\niCa=1.68   mmol/L\nCl =96.5   mmol/L
+----------------------\nDec-30-26   09:55:16\n----------------------\nReagent:67% Samples:114\n_ _ _ _\n`;
+
+test('controls run from the QC menu are saved under their level', () => {
+  const { results } = parse(qc('LEVEL 1\n') + qc('LEVEL 3\n'));
+  assert.deepEqual(results.map((r) => [r.sampleId, r.measuredAt, r.notes]),
+    [['QC1', '2026-12-30 09:55:16', []], ['QC3', '2026-12-30 09:55:16', []]]);
+  assert.deepEqual(results[0].readings.map((r) => [r.param, r.value]), [['Na', '123.2'], ['K', '2.17'], ['iCa', '1.68'], ['Cl', '96.5']]);
+  assert.deepEqual(parse(qc('LEVEL 1\n').replace('ANALYZE QC', 'ANAL\x01ZE QC')).results[0].sampleId, 'QC1');
+});
+
+test('a control without a level is flagged, and is never given a patient ID', () => {
+  for (const level of ['', 'LEV\x01L 1\n', 'PATIENT ID:59\n']) {
+    const [result] = parse(qc(level)).results;
+    assert.deepEqual([result.sampleId, result.notes], ['QC', ['The control level was not sent']]);
+  }
+});
+
+test('a control level never reaches a patient', () => {
+  const patient = `K = 4 mmol/L\n${DATE}`;
+  for (const [before, id, expected] of [[qc('LEVEL 1\n'), 'PATIENT ID:59\n', '59'], [qc('LEVEL 1\n'), '', null],
+    ['LEVEL 1\n', 'PATIENT ID:59\n', '59'], ['LEVEL 1\n', '', null], ['LEVEL 1\nSENSACORE\n', 'PATIENT ID:59\n', '59']]) {
+    assert.equal(parse(before + sample(patient, id)).results.at(-1).sampleId, expected);
+  }
+  assert.equal(parse(bytes(`LEVEL 1\n${stored('101', 'TEST A')}`)).results[0].sampleId, '101');
+});
+
 test('calibration: reads the slopes in the manual', () => {
   for (const text of [CALIBRATION, CALIBRATION.slice(CALIBRATION.indexOf('CALIBRATION SLOPE'))]) {
     const { results, calibrations: [calibration, ...rest], parser } = parseBoth(text);
@@ -201,6 +230,22 @@ test('calibration: reads the slopes in the manual', () => {
     assert.deepEqual(calibration.slopes.map((s) => [s.param, s.value, s.unit]), [['Na', '52.108', 'mv/decade'],
       ['K', '52.823', 'mv/decade'], ['iCa', '36.343', 'mv/decade'], ['Cl', '48.709', 'mv/decade'], ['pH', '53.103', 'mv/decade']]);
   }
+});
+
+test('calibration: reads slopes sent without a unit, as a real machine does', () => {
+  const text = `------------------\nCALIBRATION SLOPE\n------------------\nNa  =55.53\nK   =56.64\niCa =40.01\nCl  =63.88
+----------------------\nDec-30-26   09:33:23\n----------------------\nReagent:67% Samples:113\n_ _ _\n`;
+  const { results, calibrations } = parseBoth(text);
+  assert.equal(results.length, 0);
+  assert.equal(calibrations.length, 1);
+  assert.equal(calibrations[0].measuredAt, '2026-12-30 09:33:23');
+  assert.deepEqual(calibrations[0].notes, []);
+  assert.deepEqual(calibrations[0].slopes.map((s) => [s.param, s.value, s.unit]),
+    [['Na', '55.53', ''], ['K', '56.64', ''], ['iCa', '40.01', ''], ['Cl', '63.88', '']]);
+  assert.equal(parseBoth(text.replace('K   =56.64', 'K   =5\xf0.64')).calibrations[0].notes.length, 1);
+  // A number outside the slope section, or one that lost its unit, is not trusted.
+  assert.equal(parseBoth(`CALIBRATION REPORT\nNa = 37.658\n${text}`).calibrations[0].slopes.length, 4);
+  assert.equal(parseBoth(CALIBRATION.replace('52.108 mv/decade', '52.1')).calibrations[0].notes.length, 1);
 });
 
 test('calibration: damage and cut-offs are flagged, and never swallow a patient', () => {
