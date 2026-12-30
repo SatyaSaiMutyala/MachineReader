@@ -1,5 +1,7 @@
 // Sensacore electrolyte analyzers (ST-200 family). The machine only transmits:
 // it streams its printer output as text, with no checksum and no resend.
+import { isRealTime } from './time.js';
+
 const ESC = 0x1b;
 const LF = 0x0a;
 const CR = 0x0d;
@@ -18,13 +20,6 @@ const SLOPE = /^([A-Za-z][A-Za-z0-9+]{0,9})\s*=\s*(-?\d{1,6}(?:\.\d{1,6})?)\s*(m
 const ELECTRODE = /^[A-Za-z][A-Za-z0-9+]{0,9}\s*=\s*-?\d{1,6}(?:\.\d{1,6})?\s*mV$/i;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// MySQL refuses dates such as 45 March, which would stop the result being saved.
-function isRealTime(year, month, day, time) {
-  const [h, m, s] = time.split(':').map(Number);
-  const daysInMonth = new Date(year, month, 0).getDate();
-  return day >= 1 && day <= daysInMonth && h < 24 && m < 60 && s < 60;
-}
-
 // Returns null when the line is not a date.
 function readTime(line) {
   const match = TIMESTAMP.exec(line);
@@ -37,6 +32,8 @@ function readTime(line) {
 }
 
 export const label = 'Sensacore';
+export const panel = true; // every sample gets the same tests
+export const tests = ['Na', 'K', 'iCa', 'Cl', 'Li', 'pH'];
 
 export const serial = {
   baudRate: 9600,

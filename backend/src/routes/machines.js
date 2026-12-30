@@ -35,7 +35,12 @@ function validate(req, res, next) {
   next();
 }
 
-const withConnection = (machine) => ({ ...machine, connection: describe(machine.id) });
+const withConnection = (machine) => ({
+  ...machine,
+  panel: drivers[machine.driver]?.panel ?? true,
+  tests: drivers[machine.driver]?.tests ?? [],
+  connection: describe(machine.id),
+});
 
 async function findById(id) {
   const [rows] = await pool.execute('SELECT * FROM machines WHERE id = ?', [id]);

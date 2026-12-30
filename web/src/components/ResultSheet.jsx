@@ -5,6 +5,7 @@ import Time from './Time.jsx';
 // Full details of one result, used by the popup and the result page.
 export default function ResultSheet({ result, onClose }) {
   const control = Boolean(result.is_control);
+  const references = !control && result.readings.some((r) => r.reference);
   const notes = result.notes?.split('\n') ?? [];
   if (control && result.missing.length) notes.push(`No value for ${result.missing.join(', ')}`);
   const fact = (label, value, empty = 'Not sent') => (
@@ -14,7 +15,7 @@ export default function ResultSheet({ result, onClose }) {
     <article className="sheet">
       <header className="sheet-head">
         <div>
-          <p className="muted">{control ? 'Control ID' : 'Patient ID'}</p>
+          <p className="muted">{control ? 'Control ID' : result.panel ? 'Patient ID' : 'Sample ID'}</p>
           <h1>{result.sample_id || 'No ID'}</h1>
         </div>
         {control ? <Outcome value={result.outcome} /> : <ResultStatus status={result.status} />}
@@ -31,7 +32,7 @@ export default function ResultSheet({ result, onClose }) {
 
       <table className="detail">
         <thead>
-          <tr><th>Test</th><th>Result</th><th>Unit</th><th>{control ? 'Allowed range' : 'Machine flag'}</th></tr>
+          <tr><th>Test</th><th>Result</th><th>Unit</th>{references && <th>Normal range</th>}<th>{control ? 'Allowed range' : 'Machine flag'}</th></tr>
         </thead>
         <tbody>
           {result.readings.map((r) => {
@@ -39,8 +40,9 @@ export default function ResultSheet({ result, onClose }) {
             return (
               <tr key={r.param} className={flag ? flag.toLowerCase() : undefined}>
                 <th scope="row">{r.param}</th>
-                <td className="value">{r.value}</td>
+                <td className="value">{r.value}{r.interpretation && ` ${r.interpretation}`}</td>
                 <td>{r.unit}</td>
+                {references && <td>{r.reference}</td>}
                 <td>
                   {control && (r.range ? `${r.range[0]} to ${r.range[1]} ` : <span className="muted">Not set</span>)}
                   {flag ? <Flag value={flag} /> : !control && <span className="muted">None</span>}
@@ -54,9 +56,10 @@ export default function ResultSheet({ result, onClose }) {
       <dl className="facts">
         {control ? fact('Lot', result.control_lot, 'Not set') : (
           <>
-            {fact('Name', result.patient_name)}
-            {fact('Age', result.patient_age)}
-            {fact('Gender', result.patient_gender)}
+            {!result.panel && fact('Patient ID', result.patient_id)}
+            {result.panel && fact('Name', result.patient_name)}
+            {result.panel && fact('Age', result.patient_age)}
+            {result.panel && fact('Gender', result.patient_gender)}
           </>
         )}
         <div><dt>Machine</dt><dd>{[result.machine, result.machine_model].filter(Boolean).join(', ')}</dd></div>

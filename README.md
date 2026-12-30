@@ -21,11 +21,14 @@ It is a standalone system with its own database. It does not connect to the LIS.
 - Saves every calibration, with the slope of each electrode and how much it changed.
 - Marks a result **Needs review** if the ID is missing, a value is unreadable, or the message was cut off. It never guesses a value.
 
-**Supported now:** Sensacore electrolyte analyzers (ST-200 family), reading Na, K, iCa, Cl, Li and pH, and the patient name, age and gender on models that send them.
+**Supported now:**
+
+- Sensacore electrolyte analyzers (ST-200 family), reading Na, K, iCa, Cl, Li and pH, and the patient name, age and gender on models that send them.
+- Beckman Coulter UniCel DxI (600 and 800) and Access 2, reading every test the machine sends. Not for machines that are part of a DxC workstation.
 
 **Not included yet:** login, normal ranges, lab logo on printouts, and other machine types.
 
-**Test status:** patient results have been read from a real machine. Controls and calibration have been tested only with a simulated machine and the calibration report in the manufacturer's PDF. Compare the first ones with the machine's own screen or printout before relying on them.
+**Test status:** patient results have been read from a real machine. The DxI and Access 2 reader has been tested only with a simulated machine and the examples in Beckman's PDF. Compare the first ones with the machine's own screen or printout before relying on them.
 
 ## How it works
 
@@ -125,6 +128,19 @@ This also serves the web page built in step 4. Open http://localhost:5000 in the
 
 The serial settings are built in: 9600 baud, 8 data bits, no parity, 1 stop bit, no flow control.
 
+## Connect a Beckman DxI 800, DxI 600 or Access 2
+
+The machine has one LIS port. **If a cable is already connected to it, do not unplug it.** Another system is using it, and would stop receiving results.
+
+1. Connect a null-modem RS-232 cable from the COM2 port on the back of the machine's PC to this computer. Only pins 2, 3 and 5 should be wired.
+2. In the machine's LIS setup, use 9600 baud and turn **Host Query** off. Machine Reader does not send test orders. **Send Mode: By Sample Container** keeps all tests of a sample together.
+3. In Machine Reader, open **Machines > Add machine**, choose **Beckman DxI / Access 2** and enter the port.
+4. Run a sample, watch **Live data**, and compare the result with the machine.
+
+The machine sends the sample ID and, if entered, the patient ID. It does not send the patient name. Warnings such as "calibration has expired" mark the result **Needs review**.
+
+Beckman's document describes no calibration report, so calibrations are not expected on the **Calibration** page. It does not say how control results are sent. If they arrive like patient samples, set up a control with the same sample ID.
+
 ## Controls and calibration
 
 A **control** is a sample with known values. Run it before patient samples to check that the machine is correct.
@@ -160,6 +176,8 @@ If only MySQL stops, results are kept in `backend/data` and saved when MySQL ret
 | Live data shows strange characters | Check the cable, and that the machine type is correct. |
 | Text in Live data, but no result | Electrode readings in mV are not results. If it was a sample, control or calibration, keep a copy of the text so the reader can be corrected. |
 | New results stay "waiting for the database" after an update | Run `npm run db:init` in `backend`, which adds the new tables. |
+| Live data shows "Not understood" | The baud rate is probably different. Set the machine to 9600. |
+| Live data shows "Check the cable" | The machine is not receiving our replies. Check that the cable is null-modem and pins 2 and 3 are both connected. |
 | "No patient ID was sent" | Enter the ID on the machine before running the sample. |
 | `address already in use` | Machine Reader is already running, or change `PORT` in `backend/.env`. |
 

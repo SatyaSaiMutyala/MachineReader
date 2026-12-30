@@ -86,18 +86,19 @@ async function saveResult(connection, { machineId, receivedAt, sampleId, patient
   const [[control]] = await connection.execute(
     'SELECT lot, ranges FROM controls WHERE machine_id = ? AND sample_id = ?', [machineId, sampleId]);
   const [{ insertId }] = await connection.execute(
-    `INSERT INTO results (machine_id, sample_id, patient_name, patient_age, patient_gender,
+    `INSERT INTO results (machine_id, sample_id, patient_id, patient_name, patient_age, patient_gender,
        measured_at, received_at, status, notes, raw, content_hash, is_control, control_lot, control_ranges)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [machineId, sampleId, patient.name ?? null, patient.age ?? null, patient.gender ?? null,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [machineId, sampleId, patient.id ?? null, patient.name ?? null, patient.age ?? null, patient.gender ?? null,
       measuredAt, receivedAt, notes.length ? 'review' : 'ok', notes.join('\n') || null, raw,
       contentHash(measuredAt, machineId, sampleId, measuredAt, readings),
       control || isControlId(sampleId) ? 1 : 0, control?.lot ?? null, control?.ranges ?? null],
   );
-  for (const { param, value, unit, flag } of readings) {
+  for (const { param, value, unit, flag, interpretation = null, reference = null } of readings) {
     await connection.execute(
-      'INSERT INTO readings (result_id, param, value, unit, flag) VALUES (?, ?, ?, ?, ?)',
-      [insertId, param, value, unit, flag],
+      `INSERT INTO readings (result_id, param, value, unit, flag, interpretation, reference)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [insertId, param, value, unit, flag, interpretation, reference],
     );
   }
 }

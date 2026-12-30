@@ -79,7 +79,7 @@ export default function Calibrations({ machines }) {
       {rows?.length === 0 && (
         <div className="empty">
           <h2>No calibrations yet</h2>
-          <p>Run a calibration on the machine and it will appear here.</p>
+          <p>Run a calibration and it will appear here, if the machine sends it. Beckman machines are not expected to.</p>
         </div>
       )}
       {oneMachine && rows.length > 1 && (

@@ -15,9 +15,9 @@ function trends(runs) {
   return tests.map((param) => {
     const points = recent.flatMap((run) => {
       const r = run.readings.find((x) => x.param === param);
-      return r ? [{ value: r.value, unit: r.unit, time: run.received_at, range: r.range, outside: Boolean(r.range_flag) }] : [];
+      return r && Number.isFinite(Number(r.value)) ? [{ value: r.value, unit: r.unit, time: run.received_at, range: r.range, outside: Boolean(r.range_flag) }] : [];
     });
-    return { param, unit: points.at(-1).unit, points };
+    return { param, unit: points.at(-1)?.unit, points };
   }).filter(({ points }) => points.some((p) => p.range)); // tests with no range are not in use
 }
 

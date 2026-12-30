@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createControl, updateControl } from '../api.js';
 
-const TESTS = ['Na', 'K', 'iCa', 'Cl', 'Li', 'pH'];
-
 // `control` may be partly filled in: a control that was run before its range was set has no id yet.
 export default function ControlDialog({ control, machines, onClose, onSaved }) {
   const dialog = useRef(null);
@@ -15,7 +13,18 @@ export default function ControlDialog({ control, machines, onClose, onSaved }) {
   const [ranges, setRanges] = useState(control.ranges ?? {});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const tests = [...new Set([...TESTS, ...Object.keys(ranges)])];
+  const [newTest, setNewTest] = useState('');
+  const machine = machines.find((m) => String(m.id) === form.machine_id);
+  const fixed = machine?.panel ? machine.tests : []; // other machines have too many tests to list
+  const tests = [...new Set([...fixed, ...Object.keys(ranges)])];
+
+  function addTest() {
+    const name = newTest.trim();
+    if (name && !tests.some((test) => test.toLowerCase() === name.toLowerCase())) {
+      setRanges({ ...ranges, [name]: ['', ''] });
+    }
+    setNewTest('');
+  }
 
   useEffect(() => {
     if (!dialog.current.open) dialog.current.showModal();
@@ -67,19 +76,34 @@ export default function ControlDialog({ control, machines, onClose, onSaved }) {
             <input value={form.sample_id} maxLength={50} required placeholder="QC1" onChange={change('sample_id')} />
           </label>
         </div>
-        <p className="hint">Enter this ID as the PATIENT ID on the machine. Never use an ID a patient could have.</p>
+        <p className="hint">Enter this ID on the machine as the patient or sample ID. Never use an ID a patient could have.</p>
         <div className="pair">
           <label>Level<input value={form.name} maxLength={100} placeholder="Normal" onChange={change('name')} /></label>
           <label>Lot number<input value={form.lot} maxLength={50} onChange={change('lot')} /></label>
         </div>
-        <table className="ranges">
+        {tests.length > 0 && <table className="ranges">
           <thead><tr><th>Test</th><th>Low</th><th>High</th></tr></thead>
           <tbody>
             {tests.map((test) => (
               <tr key={test}><th scope="row">{test}</th>{limit(test, 0, 'low')}{limit(test, 1, 'high')}</tr>
             ))}
           </tbody>
-        </table>
+        </table>}
+        {machine && !machine.panel && (
+          <div className="add-test">
+            <input
+              aria-label="Test code"
+              placeholder="Test code, such as TSH3"
+              list="test-codes"
+              maxLength={20}
+              value={newTest}
+              onChange={(event) => setNewTest(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addTest(); } }}
+            />
+            <datalist id="test-codes">{machine.tests.map((test) => <option key={test} value={test} />)}</datalist>
+            <button type="button" className="secondary" onClick={addTest}>Add test</button>
+          </div>
+        )}
         <p className="hint">
           Copy the ranges from the sheet that came with this lot, in the units the machine shows. Leave a test empty if you do not use it.
           {control.id && ' Controls already checked keep their old range.'}

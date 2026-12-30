@@ -3,7 +3,7 @@ import { SerialPort } from 'serialport';
 const RETRY_MS = 5000;
 const IDLE_MS = 30000;
 const CALIBRATION_IDLE_MS = 10 * 60000;
-const MAX_LINES = 100;
+const MAX_LINES = 500;
 
 // Keeps one machine's serial port open, reconnecting after errors or unplugging.
 export class Connection {
@@ -28,6 +28,10 @@ export class Connection {
     this.parser = new driver.Parser({
       onResult,
       onCalibration,
+      // Machines that wait for a reply before sending more.
+      write: (byte) => {
+        if (this.#port?.isOpen) this.#port.write(Buffer.from([byte]));
+      },
       onLine: (text) => {
         this.lines.push({ at: new Date().toISOString(), text });
         if (this.lines.length > MAX_LINES) this.lines.shift();

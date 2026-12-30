@@ -1,25 +1,27 @@
 import { Router } from 'express';
 import { judge } from '../controls.js';
 import { pool } from '../db.js';
+import { drivers } from '../drivers/index.js';
 import { pendingFiles } from '../store.js';
 
 const router = Router();
-const COLUMNS = `r.id, r.machine_id, r.sample_id, r.patient_name, r.patient_age, r.patient_gender, r.measured_at, r.received_at,
+const COLUMNS = `r.id, r.machine_id, r.sample_id, r.patient_id, r.patient_name, r.patient_age, r.patient_gender, r.measured_at, r.received_at,
   r.status, r.notes, r.raw, r.is_control, r.control_lot, r.control_ranges,
-  m.name AS machine, m.model AS machine_model, m.location AS machine_location`;
+  m.driver, m.name AS machine, m.model AS machine_model, m.location AS machine_location`;
 const FROM = 'FROM results r JOIN machines m ON m.id = r.machine_id';
 const MAX_LIMIT = 500;
 
 async function addReadings(results) {
   if (!results.length) return results;
   const [readings] = await pool.query(
-    'SELECT result_id, param, value, unit, flag FROM readings WHERE result_id IN (?) ORDER BY id',
+    'SELECT result_id, param, value, unit, flag, interpretation, reference FROM readings WHERE result_id IN (?) ORDER BY id',
     [results.map((r) => r.id)],
   );
-  return results.map(({ control_ranges: ranges, ...r }) => {
+  return results.map(({ control_ranges: ranges, driver, ...result }) => {
+    const r = { ...result, panel: drivers[driver]?.panel ?? true };
     const own = readings.filter((x) => x.result_id === r.id);
     return r.is_control
-      ? { ...r, ...judge(own, ranges && JSON.parse(ranges), r.notes) }
+      ? { ...r, ...judge(own, ranges && JSON.parse(ranges), r.notes, r.panel) }
       : { ...r, readings: own };
   });
 }
@@ -37,9 +39,9 @@ export const list = (isControl) => async (req, res) => {
   }
 
   if (text('sample')) {
-    where.push('(r.sample_id LIKE ? OR r.patient_name LIKE ?)');
+    where.push('(r.sample_id LIKE ? OR r.patient_id LIKE ? OR r.patient_name LIKE ?)');
     const start = `${text('sample').replace(/[\\%_]/g, '\\$&')}%`;
-    values.push(start, start);
+    values.push(start, start, start);
   }
   if (text('date')) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(text('date')) || Number.isNaN(Date.parse(text('date')))) {

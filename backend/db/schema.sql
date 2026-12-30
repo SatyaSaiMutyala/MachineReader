@@ -10,7 +10,8 @@ CREATE TABLE IF NOT EXISTS machines (
 CREATE TABLE IF NOT EXISTS results (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   machine_id INT UNSIGNED NOT NULL,
-  sample_id VARCHAR(50) NULL COMMENT 'PATIENT ID entered on the machine',
+  sample_id VARCHAR(50) NULL COMMENT 'PATIENT ID or sample ID entered on the machine',
+  patient_id VARCHAR(50) NULL COMMENT 'Only from machines that send it as well as a sample ID',
   patient_name VARCHAR(100) NULL,
   patient_age VARCHAR(20) NULL,
   patient_gender VARCHAR(20) NULL,
@@ -35,6 +36,8 @@ CREATE TABLE IF NOT EXISTS readings (
   value VARCHAR(20) NOT NULL COMMENT 'Exactly as sent',
   unit VARCHAR(20) NOT NULL,
   flag VARCHAR(10) NULL,
+  interpretation VARCHAR(20) NULL COMMENT 'For example Reactive',
+  reference VARCHAR(40) NULL COMMENT 'Normal range sent by the machine',
   UNIQUE KEY result_param (result_id, param),
   CONSTRAINT readings_result FOREIGN KEY (result_id) REFERENCES results (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

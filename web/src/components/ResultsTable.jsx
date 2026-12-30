@@ -12,7 +12,9 @@ function testColumns(results) {
 
 // With `controls`, values are marked against the control's allowed range, not the machine's flags.
 export default function ResultsTable({ results, onOpen, controls = false }) {
-  const columns = testColumns(results);
+  // One column per test suits a machine that always runs the same few. Otherwise list each sample's tests.
+  const listTests = results.some((r) => !r.panel);
+  const columns = listTests ? [] : testColumns(results);
   const handleClick = (event, result) => {
     // Ctrl or Cmd click on the ID still opens the result page in a new tab.
     if (event.metaKey || event.ctrlKey || event.shiftKey) return;
@@ -24,8 +26,9 @@ export default function ResultsTable({ results, onOpen, controls = false }) {
       <table className="results">
         <thead>
           <tr>
-            <th>{controls ? 'Control ID' : 'Patient ID'}</th>
-            <th>{controls ? 'Lot' : 'Name'}</th>
+            <th>{controls ? 'Control ID' : listTests ? 'Sample ID' : 'Patient ID'}</th>
+            <th>{controls ? 'Lot' : listTests ? 'Patient' : 'Name'}</th>
+            {listTests && <th>Tests</th>}
             {columns.map(({ param, unit }) => (
               <th key={param} className="num" scope="col">{param}{unit && unit !== param && <small>{unit}</small>}</th>
             ))}
@@ -40,8 +43,24 @@ export default function ResultsTable({ results, onOpen, controls = false }) {
               <td>
                 {controls
                   ? result.control_lot || <span className="muted">Not set</span>
-                  : result.patient_name || <span className="muted">Not sent</span>}
+                  : result.patient_name || result.patient_id || <span className="muted">Not sent</span>}
               </td>
+              {listTests && (
+                <td className="tests">
+                  {result.readings.map((reading) => {
+                    const flag = controls ? reading.range_flag : reading.flag;
+                    return (
+                      <span key={reading.param} className={flag?.toLowerCase()}>
+                        {reading.param}{' '}
+                        {flag && <span className="arrow" role="img" aria-label={flag === 'HIGH' ? 'High' : 'Low'}>{flag === 'HIGH' ? '▲' : '▼'}</span>}
+                        <span className="value">{reading.value}</span>
+                        <small> {[reading.unit, reading.interpretation].filter(Boolean).join(' ')}</small>
+                      </span>
+                    );
+                  })}
+                  {!result.readings.length && <span className="muted">No values</span>}
+                </td>
+              )}
               {columns.map(({ param, unit }) => {
                 const reading = result.readings.find((r) => r.param === param);
                 const flag = controls ? reading?.range_flag : reading?.flag;
